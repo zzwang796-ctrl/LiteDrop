@@ -1,0 +1,24 @@
+# Only source, build scripts, tests and documentation belong in Git.
+/*
+!/.gitignore
+!/README.md
+!/README.txt
+!/build.ps1
+!/本机编译.ps1
+!/win.ps1
+!/test.ps1
+!/testUI.ps1
+!/Test.cs
+!/Test.java
+!/robo.ps1
+!/robo/
+/robo/*
+!/robo/LayoutTest.java
+!/src/
+*.p12
+*.key
+*.jks
+*.keystore
+*.pfx
+*.pem
+.env*
