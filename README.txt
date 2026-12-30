@@ -16,8 +16,4 @@ Windows settings are under %LOCALAPPDATA%\LiteDropV1. Pairing uses TLS 1.2,
 a user-verified certificate/nonce code and a per-peer random token. Android direct mode uses AndroidKeyStore while the app is in the foreground.
 The receiver initiates GET in the foreground. PUT uploads use separate sockets.
 This prototype is for trusted LAN testing only and has not had a security audit.
-
-
-
-
-
+See CHANGELOG.md for module responsibilities and per-file changes.
