@@ -1,4 +1,5 @@
-﻿using System;
+﻿// 跨端测试服务端 · 提供设备切换和重新加载配对记录的测试指令
+using System;
 using System.IO;
 class Test {
  static void Main(){
