@@ -1,3 +1,4 @@
+// 安卓前台接收服务 · 响应设备发现和配对请求，接收文件并去重
 package app.litedrop;
 
 import java.io.*;
