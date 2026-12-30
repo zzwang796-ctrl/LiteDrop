@@ -1,3 +1,4 @@
+// 安卓主界面 · 切换已配对设备，支持一键选图和发送剪贴板内容
 package app.litedrop;
 
 import android.app.*;
