@@ -1,3 +1,4 @@
+// 安卓直传协议测试 · 验证配对、心跳、双向收发、去重和解除配对
 package app.litedrop;
 
 import java.io.*;
