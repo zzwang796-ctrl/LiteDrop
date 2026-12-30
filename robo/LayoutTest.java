@@ -1,3 +1,4 @@
+// 安卓界面测试 · 检查旧配对迁移、设备选择和文字分享
 package app.litedrop;
 import android.view.*;
 import android.content.*;
