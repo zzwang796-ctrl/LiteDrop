@@ -1,4 +1,5 @@
-﻿using System;
+﻿// Windows 直传测试 · 验证旧配对迁移和两台电脑双向收发
+using System;
 using System.IO;
 using System.Net;
 using System.Threading;
