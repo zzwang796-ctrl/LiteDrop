@@ -1,3 +1,4 @@
+// 安卓连接协议 · 识别附近的安卓设备，支持双向配对握手
 package app.litedrop;
 import java.io.*;
 import java.net.*;
