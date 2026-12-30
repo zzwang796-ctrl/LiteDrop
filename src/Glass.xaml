@@ -27,7 +27,7 @@
     <ControlTemplate TargetType="ContextMenu">
      <Border Margin="14,10,14,18" Padding="6" CornerRadius="14" BorderThickness="1" BorderBrush="#DFE2E6" Background="White" Width="202">
       <Border.Effect><DropShadowEffect Color="#172231" Opacity=".15" BlurRadius="16" ShadowDepth="4" Direction="270"/></Border.Effect>
-      <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+      <ScrollViewer MaxHeight="410" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/></ScrollViewer>
      </Border>
     </ControlTemplate>
    </Setter.Value></Setter>

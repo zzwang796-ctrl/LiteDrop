@@ -26,6 +26,12 @@ class Test {
  }
  if(cmd=="retry"){s.Retry();Console.WriteLine("OK");}
  if(cmd=="count")Console.WriteLine(Directory.GetFiles(root,"batch*.png").Length+":"+speed);
+ if(cmd=="selectFirst"){s.Select("Android");Console.WriteLine("OK");}
+ if(cmd=="devices"){
+     var reloaded=new DropServer(root,root);
+     Console.WriteLine(reloaded.Devices().Length+":"+reloaded.Device);
+ }
+ if(cmd=="selectPad"){s.Select("Pad");Console.WriteLine("OK");}
  if(cmd=="forget"){s.Forget();Console.WriteLine("DONE");}
  }
  }

@@ -11,7 +11,16 @@ final class Link implements Closeable {
     static final int PORT=43827;
     static final long MAX=16L<<30;
     interface Meter { void update(int percent); default void progress(int percent,double rate,long remaining){update(percent);} }
-    final Socket raw=new Socket();
+    final Socket raw;
+    Link(){raw=new Socket();}
+    Link(SSLSocket socket)throws IOException{
+        raw=tls=socket;
+        socket.setSoTimeout(15000);
+        socket.setTcpNoDelay(true);
+        socket.startHandshake();
+        in=new BufferedInputStream(socket.getInputStream(),32768);
+        out=socket.getOutputStream();
+    }
     private SSLSocket tls;
     private InputStream in;
     private OutputStream out;
@@ -26,7 +35,7 @@ final class Link implements Closeable {
     static byte[] hash(byte[] b)throws Exception{return MessageDigest.getInstance("SHA-256").digest(b);}
     // On first contact the user verifies a code bound to this certificate.
     void open(String host,final String expected)throws Exception{
-        if(!host.matches("[0-9.]{7,15}"))throw new IOException("请填写电脑 IPv4 地址");
+        if(!host.matches("[0-9.]{7,15}"))throw new IOException("请填写设备 IPv4 地址");
         raw.connect(new InetSocketAddress(host,PORT),2600);
         raw.setTcpNoDelay(true);raw.setSoTimeout(15000);
         SSLContext ctx=SSLContext.getInstance("TLS");
@@ -36,12 +45,12 @@ final class Link implements Closeable {
             public void checkServerTrusted(X509Certificate[] c,String a)throws CertificateException{
                 try{pin=hex(hash(c[0].getEncoded()));}
                 catch(Exception e){throw new CertificateException(e);}
-                if(!expected.isEmpty()&&!expected.equals(pin))throw new CertificateException("电脑身份已变化");
+                if(!expected.isEmpty()&&!expected.equals(pin))throw new CertificateException("设备身份已变化");
             }
         }},null);
         tls=(SSLSocket)ctx.getSocketFactory().createSocket(raw,host,PORT,true);
         tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.startHandshake();
-        if(pin==null||(!expected.isEmpty()&&!expected.equals(pin)))throw new SSLException("电脑身份已变化");
+        if(pin==null||(!expected.isEmpty()&&!expected.equals(pin)))throw new SSLException("设备身份已变化");
         in=new BufferedInputStream(tls.getInputStream(),32768);out=tls.getOutputStream();
     }
     void write(String line)throws IOException{out.write((line+"\n").getBytes(UTF_8));out.flush();}
@@ -50,18 +59,33 @@ final class Link implements Closeable {
         while(b.size()<1024){int i=in.read();if(i<0)throw new EOFException();if(i==10)return b.toString("UTF-8");b.write(i);}
         throw new IOException("消息格式错误");
     }
-    String request(String model)throws Exception{
-        byte[] nonce=new byte[32];new SecureRandom().nextBytes(nonce);
-        String id=hex(nonce);
+    String callerPin,challenge;
+    boolean mobile;
+    String request(String model)throws Exception{return request(model,null);}
+    static String code(String pin,String id)throws Exception{
         byte[] h=hash((pin+id).getBytes(US_ASCII));
-        long n=0;for(int i=0;i<4;i++)n=(n<<8)+(h[i]&255);
+        long n=0;
+        for(int i=0;i<4;i++)n=(n<<8)+(h[i]&255);
+        return String.format(Locale.US,"%06d",n%1000000);
+    }
+    String request(String model,String localPin)throws Exception{
+        byte[] nonce=new byte[32];new SecureRandom().nextBytes(nonce);
+        challenge=hex(nonce);
+        callerPin=localPin;
+        String id=localPin==null?challenge:hex(hash((localPin+challenge).getBytes(US_ASCII)));
         tls.setSoTimeout(75000);
         write("PAIR\n"+id+"\n"+model.replaceAll("[\\r\\n]"," "));
-        return String.format(Locale.US,"%06d",n%1000000);
+        return code(pin,id);
     }
     String finishPair()throws IOException{
         String key=read();
-        if(key.equals("BUSY"))throw new IOException("电脑已有配对，请先在电脑端解除");
+        if(key.equals("MOBILE")){
+            if(callerPin==null)throw new IOException("本机直连接收服务尚未就绪");
+            mobile=true;
+            write(callerPin+"\n"+challenge);
+            key=read();
+        }
+        if(key.equals("BUSY"))throw new IOException("对方正在配对或已经配对");
         if(!key.matches("[0-9a-f]{64}"))throw new IOException("配对未通过");
         write("OK");ack();return key;
     }
@@ -80,7 +104,7 @@ final class Link implements Closeable {
         write(id+"\n"+name.replaceAll("[\\r\\n]","_")+"\n"+size);
         String reply=read();
         if(reply.equals("DONE"))return;
-        if(!reply.equals("OK"))throw new IOException("电脑未能接收文件");
+        if(!reply.equals("OK"))throw new IOException("设备未能接收文件");
         pump(source,out,size,meter);ack();
     }
     String next()throws IOException{
@@ -123,12 +147,16 @@ final class Link implements Closeable {
                 for(InterfaceAddress ia:ni.getInterfaceAddresses())if(ia.getBroadcast()!=null)targets.add(ia.getBroadcast());
             }
             for(InetAddress addr:targets)try{d.send(new DatagramPacket(q,q.length,addr,PORT));}catch(IOException ignored){}
+            byte[] mobile="LITEDROP5?".getBytes(US_ASCII);
+            for(InetAddress addr:targets)try{d.send(new DatagramPacket(mobile,mobile.length,addr,PORT));}catch(IOException ignored){}
             long end=System.nanoTime()+800000000;
             while(System.nanoTime()<end){
                 DatagramPacket p=new DatagramPacket(new byte[200],200);
                 try{d.receive(p);}catch(SocketTimeoutException e){continue;}
                 String v=new String(p.getData(),0,p.getLength(),UTF_8);
-                if(v.startsWith("LITEDROP1 ")&&p.getPort()==PORT)list.put(p.getAddress().getHostAddress(),v.substring(10));
+                if((v.startsWith("LITEDROP1 ")||v.startsWith("LITEDROP5 "))&&p.getPort()==PORT
+                        &&NetworkInterface.getByInetAddress(p.getAddress())==null)
+                    list.put(p.getAddress().getHostAddress(),v.substring(10).trim());
             }
         }
         return list;

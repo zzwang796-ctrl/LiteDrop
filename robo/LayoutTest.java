@@ -22,6 +22,24 @@ public class LayoutTest {
         v.draw(new Canvas(b));
         try(FileOutputStream f=new FileOutputStream(path)){b.compress(Bitmap.CompressFormat.PNG,100,f);}
     }
+    @Test public void legacyPairing(){
+        android.app.Application context=RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("peer",0).edit().clear().putString("key","oldKey")
+                .putString("pin","oldPin").putString("host","192.168.1.50").putString("name","PC").commit();
+        Main instance=Robolectric.buildActivity(Main.class).create().get();
+        Assert.assertEquals("oldKey",instance.profile("oldPin").optString("key"));
+        instance.remember("newPin","newKey","192.168.1.51","Pad",true);
+        instance.queueText("hi");
+        instance.autoSend=true;
+        instance.selectDevice("newPin");
+        Assert.assertEquals("Pad",instance.get("name"));
+        Assert.assertFalse(instance.autoSend);
+        Assert.assertEquals(1,instance.pending.size());
+        Assert.assertTrue(instance.profile("newPin").optBoolean("direct"));
+        Assert.assertEquals("oldKey",instance.profile("oldPin").optString("key"));
+        instance.prefs.edit().clear().commit();
+        instance.devices.edit().clear().commit();
+    }
     @Test public void layouts()throws Exception{
         Main a=Robolectric.buildActivity(Main.class).create().get();
         a.connected=true;
@@ -64,7 +82,15 @@ public class LayoutTest {
         Assert.assertFalse(a.original);Assert.assertTrue(a.metadata.getText().toString().contains("缩略图"));
         a.onBackPressed();Assert.assertNull(a.viewer);
         paint(a,390,844,"phone.png");
-        a.controls.performClick();
+        a.remember("desk","test","192.168.1.26","DESKTOP",false);
+        a.remember("tablet","alternate","192.168.1.27","Xiaomi Pad 8",true);
+        a.prefs.edit().putString("pin","desk").commit();
+        a.chooseDevice();
+        Assert.assertEquals(2,a.devices.getAll().size());
+        paint(a,390,844,"devices.png");
+        a.onBackPressed();
+        Assert.assertTrue(a.profile("tablet").optBoolean("direct"));
+        a.controls.performLongClick();
         Assert.assertEquals(2,a.sheet.getChildCount());
         paint(a,390,844,"select.png");a.onBackPressed();Assert.assertNull(a.shade);
         a.manual.performClick();paint(a,390,844,"settings.png");Assert.assertTrue(a.paper.getLeft()>75);Assert.assertTrue(a.paper.getTop()>=55);
@@ -97,6 +123,10 @@ public class LayoutTest {
         b.addUri(android.net.Uri.parse("content://media/1"));
         Assert.assertEquals(2,b.pendingIds.size());Assert.assertNotEquals(b.pendingIds.get(0),b.pendingIds.get(1));
         b.resetPending();Assert.assertTrue(b.pendingIds.isEmpty()&&b.pending.isEmpty());
+        b.handle(new android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_TEXT,"轻传链接"));
+        Assert.assertEquals("轻传链接",new String(b.textBytes,java.nio.charset.StandardCharsets.UTF_8));
+        Assert.assertFalse(b.autoSend);
+        b.resetPending();
         b.visible=true;b.connected=true;b.status("DESKTOP","ok");
         b.meter(b.generation.get(),"接收中  测试文件").progress(48,12400000,52000000);
         Shadows.shadowOf(Looper.getMainLooper()).idle();

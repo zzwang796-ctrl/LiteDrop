@@ -16,7 +16,7 @@ Check-Build
 Check-Build
 & "$bt\aapt2.exe" link -I $jar --manifest src/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 35 -o base.apk --java generated resources.zip
 Check-Build
-javac -encoding UTF-8 --release 8 -classpath $jar -d classes03 src/Link.java src/Main.java generated/app/litedrop/R.java
+javac -encoding UTF-8 --release 8 -classpath $jar -d classes03 src/Link.java src/Mobile.java src/Main.java generated/app/litedrop/R.java
 Check-Build
 jar cf classes.jar -C classes03 .
 Check-Build

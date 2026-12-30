@@ -107,6 +107,34 @@ class Test {
     }
     w.println("count");if(!"100:True".equals(r.readLine()))throw new AssertionError("dedup / rate");
     System.out.println("PASS replay did not add a duplicate, speed reported");
+    String padKey;
+    try(Link pad=new Link()){
+        pad.open(host,pin);
+        String code=pad.request("Pad");
+        if(!code.equals(r.readLine()))throw new AssertionError("Pad code");
+        padKey=pad.finishPair();
+    }
+    w.println("selectFirst");if(!"OK".equals(r.readLine()))throw new AssertionError();
+    w.println("echo");
+    w.println("selectPad");if(!"OK".equals(r.readLine()))throw new AssertionError();
+    w.println("shot");
+    w.println("devices");if(!"2:Pad".equals(r.readLine()))throw new AssertionError("persist");
+    try(Link tablet=new Link();Link phone=new Link()){
+        tablet.open(host,pin);tablet.listen4(padKey);
+        phone.open(host,pin);phone.listen4(key);
+        if(!tablet.next().equals("shot.png"))throw new AssertionError("phone queue leaked");
+        tablet.read();tablet.write("DONE");
+        if(!phone.next().equals("测试 图.png"))throw new AssertionError("tablet queue leaked");
+        phone.read();phone.write("DONE");
+    }
+    w.println("forget");if(!"DONE".equals(r.readLine()))throw new AssertionError();
+    w.println("devices");if(!"1:Android".equals(r.readLine()))throw new AssertionError("forget one");
+    try(Link phone=new Link()){phone.open(host,pin);phone.listen4(key);}
+    try(Link tablet=new Link()){
+        tablet.open(host,pin);
+        try{tablet.listen(padKey);throw new AssertionError("forgotten tablet");}catch(IOException expected){}
+    }
+    System.out.println("PASS two devices active, independent queues, persistence and selective revocation");
     w.println("forget");
     if(!"DONE".equals(r.readLine()))throw new AssertionError();
     try(Link l=new Link()){

@@ -1,4 +1,5 @@
 ﻿using System;
+using Forms=System.Windows.Forms;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -61,6 +62,10 @@ partial class LiteDrop {
             var toggle=(MenuItem)menu.Items[1];
             toggle.Tag=Switch(enabled);
             System.Windows.Automation.AutomationProperties.SetName(toggle,enabled?"关闭右键发送":"开启右键发送");
+            add("切换或添加设备",HomeIcon,Devices);
+            add("更改接收位置",FolderIcon,PickFolder);
+            add("开机启动",OffIcon,ToggleStartup);
+            ((MenuItem)menu.Items[menu.Items.Count-1]).Tag=Switch(StartupEnabled());
             if(paired)add("解除设备配对",UnlinkIcon,Forget);
         }
         rule();
@@ -81,6 +86,95 @@ partial class LiteDrop {
         }
         menu.Closed+=delegate{if(activeMenu==menu)activeMenu=null;};
         menu.IsOpen=true;
+    }
+    const string StartupKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
+    static string StartupCommand(){return "\""+Forms.Application.ExecutablePath+"\" --tray";}
+    static bool StartupEnabled(){
+        using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(StartupKey))
+            return key!=null&&String.Equals(key.GetValue("LiteDrop") as string,StartupCommand(),StringComparison.OrdinalIgnoreCase);
+    }
+    void ToggleStartup(){
+        using(var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(StartupKey)){
+            if(StartupEnabled())key.DeleteValue("LiteDrop",false);
+            else key.SetValue("LiteDrop",StartupCommand());
+        }
+        ShowStatus(StartupEnabled()?"已开启开机静默启动":"已关闭开机启动",0);
+    }
+    void PickFolder(){
+        using(var picker=new Forms.FolderBrowserDialog{SelectedPath=folder,Description="选择接收文件夹"}){
+            if(picker.ShowDialog()!=Forms.DialogResult.OK)return;
+            string target=picker.SelectedPath;
+            using(var probe=new System.IO.FileStream(System.IO.Path.Combine(target,System.Guid.NewGuid()+".tmp"),
+                System.IO.FileMode.CreateNew,System.IO.FileAccess.Write,System.IO.FileShare.None,1,System.IO.FileOptions.DeleteOnClose)){}
+            System.IO.File.WriteAllText(System.IO.Path.Combine(config,"receive-folder"),target);
+            server.folder=folder=target;
+            ShowStatus("接收位置  ·  "+folder,0);
+        }
+    }
+    void Devices(){
+        if(activeMenu!=null)activeMenu.IsOpen=false;
+        var menu=new ContextMenu{Style=(Style)view.Resources["Flyout"],PlacementTarget=Btn("Badge"),
+            Placement=PlacementMode.Bottom,HorizontalOffset=-12};
+        Action<string,string,Action> add=(label,icon,run)=>{
+            var text=new TextBlock{Text=label,MaxWidth=136,TextTrimming=TextTrimming.CharacterEllipsis};
+            var item=new MenuItem{Header=text,ToolTip=label,Icon=Mark(icon),Style=(Style)view.Resources["FlyoutItem"]};
+            item.Click+=delegate{menu.IsOpen=false;Post(()=>Safe(run));};
+            menu.Items.Add(item);
+        };
+        foreach(string device in server.Devices()){
+            string name=device;
+            add(server.Label(name),HomeIcon,delegate{
+                server.Select(name);
+                ShowStatus("发送到  "+name,0);
+            });
+        }
+        add("添加电脑",PlusIcon,FindComputer);
+        add("连接手机或平板",NetworkIcon,delegate{
+            Ask("连接手机或平板","打开安卓端轻传，点设备名称或「添加设备」，选择 "+Environment.MachineName+"。核对配对码后，在本机确认。已配对多台设备时，点设备名选择发送目标。",null,null,Ips().Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries));
+        });
+        activeMenu=menu;
+        menu.Closed+=delegate{if(activeMenu==menu)activeMenu=null;};
+        menu.IsOpen=true;
+    }
+    void FindComputer(){
+        if(dialog!=null){dialog.Activate();return;}
+        var popup=MakeDialog(view,"添加电脑","打开另一台电脑的轻传，选择设备或输入它的 IPv4 地址。","连接",null,null);
+        var panel=(StackPanel)((Border)popup.Content).Child;
+        var field=new TextBox{Padding=new Thickness(9),Margin=new Thickness(0,12,0,0),FontSize=16,MaxLength=15};
+        panel.Children.Insert(panel.Children.Count-1,field);
+        string name=null,chosen=null;
+        var list=new StackPanel();
+        panel.Children.Insert(panel.Children.Count-1,new ScrollViewer{Content=list,MaxHeight=156,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate{
+            try{
+                var hosts=DropServer.Nearby();
+                var own=Ips().Split(' ');
+                Post(delegate{
+                    if(dialog!=popup)return;
+                    foreach(var entry in hosts){
+                        if(Array.IndexOf(own,entry.Key)>=0)continue;
+                        string ip=entry.Key,label=entry.Value;
+                        var row=new Button{Content=label+"  ·  "+ip,Style=(Style)view.Resources[typeof(Button)],Height=38};
+                        row.Click+=delegate{name=label;chosen=ip;field.Text=ip;popup.DialogResult=true;};
+                        list.Children.Add(row);
+                    }
+                });
+            }catch(System.Net.Sockets.SocketException){Post(()=>ShowStatus("查找失败，可输入 IP",0));}
+        });
+        popup.Owner=this;popup.WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        dialog=popup;
+        try{if(popup.ShowDialog()!=true)return;}finally{dialog=null;}
+        string host=field.Text.Trim();
+        System.Net.IPAddress address;
+        if(!System.Net.IPAddress.TryParse(host,out address)||host.Split('.').Length!=4||
+            address.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork)throw new Exception("请填写正确的 IPv4 地址");
+        ShowStatus("正在连接  "+host,0);
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate{
+            try{
+                server.PairComputer(host,chosen==host?name:host,code=>Post(()=>ShowStatus("配对码  "+code+"  ·  请在对方电脑确认",0)));
+                Post(()=>ShowStatus("电脑已配对，点击设备名选择发送目标",100));
+            }catch(Exception){Post(()=>ShowStatus("配对失败，请核对地址和两端版本",0));}
+        });
     }
     void More(){ShowMenu(false);}
     Window dialog;

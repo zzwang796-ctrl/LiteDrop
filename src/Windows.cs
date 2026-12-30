@@ -18,7 +18,7 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using Forms=System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyFileVersion("0.4.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.5.0.0")]
 
 partial class LiteDrop:Window {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]
@@ -131,7 +131,7 @@ partial class LiteDrop:Window {
     }
     void ShellSend(string path){
         Safe(delegate{
-            if(server.Device==""){BringUp();throw new Exception("请先连接安卓设备，再右键发送");}
+            if(server.Device==""){BringUp();throw new Exception("请先选择设备，再右键发送");}
             if(!Path.IsPathRooted(path)||path.StartsWith(@"\\")||!File.Exists(path))throw new Exception("请选择本机文件");
             Add(new[]{path});
         });
@@ -150,7 +150,7 @@ partial class LiteDrop:Window {
         Content=new Viewbox{Child=view};
         El<Grid>("Title").MouseLeftButtonDown+=delegate(object o,MouseButtonEventArgs e){if(e.ButtonState==MouseButtonState.Pressed)DragMove();};
         Bind("Min",()=>WindowState=WindowState.Minimized);Bind("Hide",Hide);Bind("More",More);
-        Bind("Choose",Choose);Bind("Clip",ClipboardSend);Bind("Folder",OpenFolder);SetupViewer();Bind("Badge",Ip);
+        Bind("Choose",Choose);Bind("Clip",ClipboardSend);Bind("Folder",OpenFolder);SetupViewer();Bind("Badge",Devices);
         Bind("Retry",delegate{server.Retry();ShowStatus("已重新加入发送队列",0);});
         Bind("Clear",delegate{server.Clear();ShowStatus("已清空等待中的文件",0);});
 
@@ -160,12 +160,17 @@ partial class LiteDrop:Window {
         PreviewDrop+=delegate(object o,DragEventArgs e){Hover(false);Safe(()=>Add((string[])e.Data.GetData(DataFormats.FileDrop)));e.Handled=true;};
         PreviewKeyDown+=delegate(object o,KeyEventArgs e){if(Keyboard.Modifiers==ModifierKeys.Control&&e.Key==Key.V){Safe(ClipboardSend);e.Handled=true;}};
         Closing+=delegate(object o,System.ComponentModel.CancelEventArgs e){if(!quitting){e.Cancel=true;Hide();}};
-        Closed+=delegate{trayRecovery.Stop();if(server!=null)server.Clear();if(registered)UnregisterHotKey(hwnd,1);if(tray!=null)tray.Dispose();};
+        Closed+=delegate{trayRecovery.Stop();if(server!=null)server.ClearAll();if(registered)UnregisterHotKey(hwnd,1);if(tray!=null)tray.Dispose();};
         Activated+=delegate{UpdateIp();};
     }
     void Start(){
         hwnd=new WindowInteropHelper(this).EnsureHandle();
         HwndSource.FromHwnd(hwnd).AddHook(Hook);
+        string saved=Path.Combine(config,"receive-folder");
+        if(File.Exists(saved)){
+            string path=File.ReadAllText(saved);
+            if(Directory.Exists(path))folder=path;
+        }
         server=new DropServer(config,folder);
         server.Report=(s,v)=>Post(delegate{ShowStatus(s,v);});
         server.Refresh=()=>Post(UpdateState);
@@ -206,15 +211,16 @@ partial class LiteDrop:Window {
     void RenderState(string device,bool on,int count){
         bool paired=device!="";
         Txt("State").Text=paired?device:"等待首次配对";
-        Txt("Hint").Text=paired?(on?"":"待连接，打开安卓端即可发送"):"请在安卓端选择 "+Environment.MachineName;
+        Txt("Hint").Text=paired?(on?"":"等待对方连接"):"在对方设备选择 "+Environment.MachineName;
         El<System.Windows.Shapes.Ellipse>("Dot").Fill=on?new SolidColorBrush(Color.FromRgb(30,184,119)):Brushes.SlateGray;
         Btn("Clear").Visibility=count>0?Visibility.Visible:Visibility.Collapsed;
         Btn("Clear").Content="清空队列  ("+count+")";
     }
     void UpdateState(){
-        RenderState(server.Device,server.Online,server.Pending);
+        RenderState(server.Device==""?"":server.Device+"  ▾",server.Online,server.Pending);
         Btn("Retry").Visibility=server.Paused?Visibility.Visible:Visibility.Collapsed;
         if(server.Paused)Txt("Hint").Text="";
+        else if(server.Devices().Length>1)Txt("Hint").Text=server.Online?"切换设备":"离线 · 切换设备";
     }
     string recent,balloonFile,batchFile;
     int batchCount;
@@ -222,27 +228,44 @@ partial class LiteDrop:Window {
     static bool IsImage(string name){
         return System.Text.RegularExpressions.Regex.IsMatch(Path.GetExtension(name),@"^\.(png|jpg|jpeg|jfif|webp|bmp|gif|heic|heif|tif|tiff|avif)$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
+    static bool IsTextNote(string path){
+        return Path.GetFileName(path).StartsWith("轻传文字_")&&path.EndsWith(".txt")&&
+            File.Exists(path)&&new FileInfo(path).Length<=1048576;
+    }
     void Received(string name){
         recent=batchFile=Path.Combine(folder,name);
         Txt("Status").Cursor=Cursors.Hand;
-        Txt("Status").ToolTip=IsImage(name)?"点击查看图片":"点击打开接收文件夹";
+        if(IsTextNote(recent))Txt("Status").Text="已接收文字  ·  点击查看并复制";
+        Txt("Status").ToolTip=IsTextNote(recent)?"点击查看并复制文字":IsImage(name)?"点击查看图片":"点击打开接收文件夹";
         batchCount++;batchTimer.Stop();batchTimer.Start();
     }
     void FlushReceived(){
         batchTimer.Stop();if(batchCount==0)return;
         if(!IsVisible||WindowState==WindowState.Minimized){
             string title=batchCount==1?"已接收 "+Path.GetFileName(batchFile):"已接收 "+batchCount+" 个文件";
-            Notify(title+(IsImage(batchFile)?"，点击查看图片":"，点击打开文件夹"),batchFile);
+            Notify(title+(IsTextNote(batchFile)?"，点击查看文字":IsImage(batchFile)?"，点击查看图片":"，点击打开文件夹"),batchFile);
         }
         batchFile=null;batchCount=0;
     }
     void OpenReceived(string path){
         BringUp();
         if(path==null)return;
+        if(IsTextNote(path)){
+            string value=File.ReadAllText(path);
+            if(Ask("收到文字",value.Length>260?value.Substring(0,260)+"…":value,"复制文字")){
+                Clipboard.SetText(value);
+                ShowStatus("已复制文字",0);
+            }
+            return;
+        }
         if(!File.Exists(path)||!IsImage(path)){OpenFolder();return;}
         LoadGallery(path);
     }
     void ShowStatus(string s,int v){
+        if(v==100&&IsVisible){
+            var animation=new System.Windows.Media.Animation.DoubleAnimation(.25,1,TimeSpan.FromMilliseconds(210));
+            Txt("Status").BeginAnimation(OpacityProperty,animation);
+        }
         recent=null;Txt("Status").Cursor=Cursors.Arrow;
         Txt("Status").Text=s;Txt("Status").ToolTip=s;
         bool progress=v>0&&v<100;
@@ -252,11 +275,13 @@ partial class LiteDrop:Window {
         if(!IsVisible&&((v==100&&!s.StartsWith("已接收"))||s.Contains("中断")||s.Contains("暂停")))Notify(s);
     }
     void Forget(){
-        if(Ask("解除设备配对？","将解除与 "+server.Device+" 的配对并清空等待队列。重新连接前，还需在安卓端解除配对。","解除配对")){
+        string selected=server.Device;
+        if(Ask("解除设备配对？","将解除与 "+selected+" 的配对并清空等待队列。重新连接前，还需在安卓端解除配对。","解除配对")){
+            if(server.Device!=selected)throw new IOException("设备已切换，请重新确认");
             server.Forget();ShowStatus("已解除配对",0);
         }
     }
-    void Choose(){var d=new Microsoft.Win32.OpenFileDialog{Multiselect=true,Title="发送到安卓设备"};if(d.ShowDialog(this)==true)Add(d.FileNames);}
+    void Choose(){var d=new Microsoft.Win32.OpenFileDialog{Multiselect=true,Title="发送到 "+server.Device};if(d.ShowDialog(this)==true)Add(d.FileNames);}
     readonly List<string> photos=new List<string>();
     int index;
     volatile int version;
@@ -274,7 +299,13 @@ partial class LiteDrop:Window {
         El<Grid>("PhotoTitle").MouseLeftButtonDown+=delegate{DragMove();};
         PreviewKeyDown+=delegate(object o,KeyEventArgs e){
             if(!Viewing)return;
-            if(e.Key==Key.Left)SelectImage(index-1);
+            if(e.Key==Key.C&&Keyboard.Modifiers==ModifierKeys.Control){
+                Safe(delegate{
+                    var image=El<Image>("Photo").Source as BitmapSource;
+                    if(image!=null)Clipboard.SetImage(image);
+                });
+            }
+            else if(e.Key==Key.Left)SelectImage(index-1);
             else if(e.Key==Key.Right)SelectImage(index+1);
             else if(e.Key==Key.Escape)Back();
             else return;
@@ -386,11 +417,17 @@ partial class LiteDrop:Window {
         string path=args.Length==2&&args[0]=="--send"?args[1]:null;
         bool first;using(var m=new Mutex(true,@"Local\LiteDropV1",out first)){
             if(!first){
+                if(args.Length==1&&args[0]=="--tray")return;
                 try{Forward(path);}catch(Exception){Notice("无法连接轻传","请从托盘退出旧版，再启动新版。");}
                 return;
             }
             try{
-                var app=new Application();var win=new LiteDrop();win.Start();if(path!=null)win.Loaded+=delegate{win.ShellSend(path);};app.Run(win);
+                var app=new Application();
+                var win=new LiteDrop();
+                win.Start();
+                if(path!=null)win.Loaded+=delegate{win.ShellSend(path);};
+                if(args.Length==1&&args[0]=="--tray"){app.MainWindow=win;app.Run();}
+                else app.Run(win);
             }catch(Exception e){Notice("无法启动轻传",e.GetBaseException().Message);}
         }
     }
@@ -413,12 +450,12 @@ partial class LiteDrop:Window {
     void Add(string[] files){
         if(files==null||files.Length==0)return;
         foreach(var path in files)if(!File.Exists(path))throw new Exception("请选择文件，暂不支持整个文件夹");
-        foreach(var path in files)server.Add(path);
-        string msg="已加入 "+files.Length+" 个文件"+(server.Online?"":"，请打开安卓端");
+        server.AddFiles(files);
+        string msg="已加入 "+files.Length+" 个文件"+(server.Online?"":"，等待对方连接");
         ShowStatus(msg,0);if(!IsVisible&&!server.Online)Notify(msg);
     }
     void ClipboardSend(){
-        if(server.Device=="")throw new Exception("请先配对安卓设备");
+        if(server.Device=="")throw new Exception("请先配对设备");
         if(Forms.Clipboard.ContainsFileDropList()){
             var col=Forms.Clipboard.GetFileDropList();var a=new string[col.Count];col.CopyTo(a,0);Add(a);return;
         }
@@ -428,10 +465,19 @@ partial class LiteDrop:Window {
                 im.Save(path,System.Drawing.Imaging.ImageFormat.Png);
                 try{server.Add(path,true);}catch{File.Delete(path);throw;}
                 ShowStatus("截图已加入队列",0);
-                if(!IsVisible&&!server.Online)Notify("截图已排队，请打开安卓端");
+                if(!IsVisible&&!server.Online)Notify("截图已排队，等待对方连接");
             }
             return;
         }
-        throw new Exception("请先截图或复制文件");
+        if(Forms.Clipboard.ContainsText()){
+            var path=Path.Combine(config,"轻传文字_"+Guid.NewGuid().ToString("N")+".txt");
+            try{
+                File.WriteAllText(path,Forms.Clipboard.GetText());
+                server.Add(path,true);
+            }catch{File.Delete(path);throw;}
+            ShowStatus("文字已加入队列  ·  "+server.Device,0);
+            return;
+        }
+        throw new Exception("请先复制图片、文字或文件");
     }
 }

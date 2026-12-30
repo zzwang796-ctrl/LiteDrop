@@ -30,7 +30,8 @@ public class Main extends Activity {
     final ArrayList<String> pendingIds=new ArrayList<>();
     volatile boolean modern;
     final Object reconnect=new Object();
-    void resetPending(){pendingIds.clear();pending.clear();}
+    byte[] textBytes;
+    void resetPending(){textBytes=null;pendingIds.clear();pending.clear();}
     final AtomicInteger generation=new AtomicInteger();
     volatile Link down,up;
     volatile boolean visible,connected,sending,receiving;
@@ -118,11 +119,11 @@ public class Main extends Activity {
         LinearLayout device=row();panel.addView(device);space(device,15,0);
         lamp=new View(this);device.addView(lamp,dp(9),dp(9));
         state=text(device,"正在连接",16,INK,true,0);weight(state,1);space(state,0,10);
-        tap(device,v->options());
+        tap(device,v->chooseDevice());
         detail=text(panel,"",14,MUTED,false,4);detail.setLineSpacing(dp(3),1);
         nearby=column();panel.addView(nearby);
         shared=btn(panel,"发送",true,v->sendPending());
-        cancel=btn(panel,"取消选择",false,v->{autoSend=false;resetPending();actions();});
+        cancel=btn(panel,"取消选择",false,v->{autoSend=false;resetPending();note("",0);actions();});
         controls=column();controls.setGravity(Gravity.CENTER);panel.addView(controls,-1,dp(222));
         View plus=new View(this){
             final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -132,11 +133,13 @@ public class Main extends Activity {
             }
         };
         controls.addView(plus,dp(60),dp(60));
-        TextView choose=text(controls,"选择文件",20,INK,true,13);choose.setGravity(Gravity.CENTER);
-        tap(controls,v->sendMenu());
-        controls.setOnLongClickListener(v->{choose("image/*");return true;});
-        controls.setContentDescription("选择文件，长按直接选图片");
-        refresh=btn(panel,"重新查找电脑",false,v->restart());
+        TextView choose=text(controls,"选择图片",20,INK,true,13);choose.setGravity(Gravity.CENTER);
+        tap(controls,v->choose("image/*"));
+        TextView moreFiles=action(controls,"其他文件  ·  剪贴板",v->sendMenu());
+        moreFiles.setTextSize(13);moreFiles.setTextColor(MUTED);
+        controls.setOnLongClickListener(v->{sendMenu();return true;});
+        controls.setContentDescription("选择图片，长按显示其他发送方式");
+        refresh=btn(panel,"重新查找设备",false,v->restart());
         bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(100);
         panel.addView(bar,-1,dp(6));bar.setVisibility(View.GONE);
         progress=text(panel,"",13,MUTED,false,0);progress.setGravity(Gravity.CENTER);
@@ -185,10 +188,12 @@ public class Main extends Activity {
     }
     void dismissSheet(){
         if(shade==null)return;
+        if(approval!=null){approval.complete(false);approval=null;}
         if(ipField!=null){
             android.view.inputmethod.InputMethodManager im=getSystemService(android.view.inputmethod.InputMethodManager.class);
             if(im!=null)im.hideSoftInputFromWindow(ipField.getWindowToken(),0);
         }
+        deviceSheet=null;
         page.removeView(shade);sheet=null;shade=null;paper=null;ipField=null;error=null;
         bodyView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         if(viewer!=null)viewer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -274,8 +279,28 @@ public class Main extends Activity {
         present(null);
     }
     void sendMenu(){
-        beginSheet();option("选择图片",ART,false,()->choose("image/*"));
+        beginSheet();option("发送剪贴板",UP,false,this::sendClip);
         option("选择其他文件",FOLDER,false,()->choose("*/*"));present(controls);
+    }
+    void queueText(CharSequence value){
+        textBytes=value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        pending.add(Uri.parse("litedrop:text"));
+        pendingIds.add(Link.transferId());
+    }
+    void sendClip(){
+        ClipboardManager clipboard=getSystemService(ClipboardManager.class);
+        ClipData data=clipboard.getPrimaryClip();
+        if(data==null||data.getItemCount()==0){toast("剪贴板为空");return;}
+        ClipData.Item item=data.getItemAt(0);
+        resetPending();
+        if(item.getUri()!=null&&"content".equals(item.getUri().getScheme()))addUri(item.getUri());
+        else if(item.getText()!=null&&item.getText().length()>0){
+            queueText(item.getText());
+        }
+        if(pending.isEmpty()){toast("请复制图片、文字或链接");return;}
+        autoSend=!connected;
+        actions();
+        if(connected)sendPending();else note("已排队，连接 "+get("name")+" 后发送",0);
     }
     void historyMenu(){
         beginSheet();
@@ -289,30 +314,37 @@ public class Main extends Activity {
         });present(clearHistory);
     }
     void options(){
-        if(!paired()){input();return;}
+        if(!paired()){chooseDevice();return;}
+        if(sending||receiving||incoming){toast("请等待当前传输完成");return;}
         beginSheet();
         TextView name=text(sheet,get("name"),15,INK,true,0);name.setSingleLine();name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setPadding(dp(12),dp(10),dp(12),0);
         TextView ip=text(sheet,get("host"),13,MUTED,false,3);ip.setTypeface(Typeface.MONOSPACE);
         ip.setPadding(dp(12),0,dp(12),dp(7));rule();
-        option("重新连接",RELOAD,false,this::restart);option("更新电脑 IP",PC,false,this::input);
+        option("重新连接",RELOAD,false,this::restart);option("更新设备 IP",PC,false,()->{adding=false;input();});
         rule();option("解除设备配对",UNLINK,false,()->{
-            header("解除设备配对？","将解除与 "+get("name")+" 的配对。重新连接前，还需在电脑端解除配对。");
+            header("解除设备配对？","将解除与 "+get("name")+" 的配对。重新连接前，请在对方设备上也解除配对。");
             finishSheet("解除配对",()->{
-                dismissSheet();stopLinks();autoSend=false;resetPending();prefs.edit().clear().apply();restart();
+                if(receiving||incoming||sending){toast("请等传输完成再解除");return;}
+                dismissSheet();stopLinks();autoSend=false;resetPending();
+                devices.edit().remove(get("pin")).apply();
+                prefs.edit().clear().apply();
+                if(devices.getAll().isEmpty())restart();else selectDevice(devices.getAll().keySet().iterator().next());
             });
-        });present(manual);
+        });
+        option("切换或添加设备",LIST,false,this::chooseDevice);
+        present(manual);
     }
     void input(){
-        header("电脑 IPv4 地址","点击电脑端的设备名称，查看本机 IP。");
-        ipField=new EditText(this);ipField.setSingleLine();ipField.setHint("192.168.1.100");ipField.setText(get("host"));
+        header("设备 IPv4 地址","在对方设备的轻传里查看本机 IP。");
+        ipField=new EditText(this);ipField.setSingleLine();ipField.setHint("192.168.1.100");ipField.setText(adding?"":get("host"));
         ipField.setInputType(InputType.TYPE_CLASS_PHONE);
         ipField.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789."));
         ipField.setRawInputType(InputType.TYPE_CLASS_PHONE);
         ipField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         ipField.setTextColor(INK);ipField.setHintTextColor(MUTED);ipField.setTextSize(17);ipField.setTypeface(Typeface.MONOSPACE);
         ipField.setBackground(bg(0xfff5f6f8,11));ipField.setPadding(dp(14),dp(13),dp(14),dp(13));
-        ipField.setSelectAllOnFocus(true);ipField.setContentDescription("电脑 IPv4 地址");
+        ipField.setSelectAllOnFocus(true);ipField.setContentDescription("设备 IPv4 地址");
         sheet.addView(ipField,-1,-2);space(ipField,16,0);
         error=text(sheet,"请输入有效的 IPv4 地址，每段为 0 到 255。",13,0xffa53131,false,9);error.setVisibility(View.GONE);
         ipField.setOnEditorActionListener((v,id,e)->{submitIp();return true;});
@@ -325,7 +357,7 @@ public class Main extends Activity {
             error.setVisibility(View.VISIBLE);ipField.requestFocus();return;
         }
         dismissSheet();
-        if(paired()){prefs.edit().putString("host",host).apply();restart();}else pair(host,"我的电脑");
+        if(paired()&&!adding){updateHost(host);restart();}else pair(host,host);
     }
     void inspect(JSONObject item){
         boolean sent=item.optBoolean("sent");String uri=item.optString("uri");
@@ -335,6 +367,20 @@ public class Main extends Activity {
         sheet.addView(info);space(info,14,0);
         text(info,stamp+"    ·    "+readableSize(item.optLong("size")),13,INK,false,0);
         text(info,item.optString("location"),13,MUTED,false,6);
+        if(!sent&&item.optString("name").startsWith("轻传文字_")&&item.optString("name").endsWith(".txt")
+                &&item.optLong("size")<=1048576&&!uri.isEmpty()){
+            finishSheet("复制文字",()->{
+                dismissSheet();
+                try(InputStream stream=getContentResolver().openInputStream(Uri.parse(uri))){
+                    ByteArrayOutputStream out=new ByteArrayOutputStream();
+                    byte[] b=new byte[4096];
+                    int n;
+                    while((n=stream.read(b))>0){if(out.size()+n>1048576)throw new IOException();out.write(b,0,n);}
+                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("轻传",out.toString("UTF-8")));
+                    toast("已复制");
+                }catch(Exception e){toast("无法读取文字");}
+            });return;
+        }
         if(sent||!uri.startsWith("content://media/")){finishSheet(null,null);return;}
         finishSheet("打开文件",()->{
             dismissSheet();
@@ -570,10 +616,13 @@ public class Main extends Activity {
     }
     final Runnable redraw=()->{persist();renderHistory();};
     void record(boolean sent,String name,long size,Uri source,String location){
+        record(sent,name,size,source,location,get("name"));
+    }
+    void record(boolean sent,String name,long size,Uri source,String location,String peerName){
         JSONObject item=new JSONObject();
         try{
             item.put("sent",sent).put("name",name).put("time",System.currentTimeMillis()).put("size",size)
-                .put("peer",get("name")).put("id",UUID.randomUUID().toString()).put("location",location);
+                .put("peer",peerName).put("id",UUID.randomUUID().toString()).put("location",location);
             if(source!=null&&(!sent||imageItem(item)))item.put("uri",source.toString());
         }catch(JSONException e){return;}
         entries.add(0,item);if(entries.size()>30)entries.remove(30);
@@ -607,19 +656,167 @@ public class Main extends Activity {
             }catch(IOException|RuntimeException ignored){/* A revoked photo grant leaves the extension tile. */}
         });
     }
+    SharedPreferences devices;
+    final ExecutorService service=Executors.newSingleThreadExecutor();
+    volatile Mobile mobile;
+    volatile int foreground;
+    volatile boolean incoming;
+    volatile String devicePin;
+    CompletableFuture<Boolean> approval;
+    boolean adding;
+    LinearLayout deviceSheet;
+    JSONObject profile(String pin){
+        try{return new JSONObject(devices.getString(pin,"{}"));}
+        catch(JSONException e){return new JSONObject();}
+    }
+    void remember(String pin,String key,String host,String name,boolean direct){
+        try{
+            JSONObject profile=new JSONObject().put("pin",pin).put("key",key).put("host",host)
+                    .put("name",name).put("direct",direct);
+            devices.edit().putString(pin,profile.toString()).apply();
+        }catch(JSONException e){throw new IllegalStateException(e);}
+    }
+    void selectDevice(String pin){
+        JSONObject peer=profile(pin);
+        if(!peer.has("key")||sending||receiving||incoming){toast("请等传输完成后再切换");return;}
+        autoSend=false;
+        if(!pending.isEmpty())note("目标已切换，确认后点击发送",0);
+        stopLinks();
+        SharedPreferences.Editor edit=prefs.edit().clear();
+        for(String field:new String[]{"key","pin","host","name"})edit.putString(field,peer.optString(field));
+        edit.apply();
+        restart();
+    }
+    void chooseDevice(){
+        if(sending||receiving||incoming){toast("正在传输，请稍后再切换");return;}
+        header("发送到",null);
+        deviceSheet=sheet;
+        for(String id:devices.getAll().keySet()){
+            JSONObject p=profile(id);
+            option(p.optString("name")+"  ·  "+p.optString("host"),PC,id.equals(get("pin")),()->selectDevice(id));
+        }
+        rule();
+        TextView searching=text(sheet,"正在查找附近设备…",13,MUTED,false,8);
+        final LinearLayout container=sheet;
+        option("手动输入 IP",RELOAD,false,()->{adding=true;input();});
+        finishSheet(null,null);
+        service.execute(()->{
+            Map<String,String> found=new LinkedHashMap<>();
+            try{found.putAll(Link.discover());}catch(IOException e){showError("请检查局域网连接");}
+            String local=localAddress();
+            ui.post(()->{
+                if(!visible||container!=sheet)return;
+                searching.setText("附近设备  ·  本机 "+local);
+                for(Map.Entry<String,String> d:found.entrySet()){
+                    String host=d.getKey();
+                    String name=d.getValue().isEmpty()?host:d.getValue();
+                    option(name+"  ·  "+host,PC,false,()->pair(host,name));
+                    View item=sheet.getChildAt(sheet.getChildCount()-1);
+                    sheet.removeView(item);sheet.addView(item,sheet.getChildCount()-2);
+                }
+            });
+        });
+    }
+    String localAddress(){
+        try{
+            for(java.net.NetworkInterface ni:Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+                for(java.net.InetAddress a:Collections.list(ni.getInetAddresses()))
+                    if(a instanceof java.net.Inet4Address&&a.isSiteLocalAddress())return a.getHostAddress();
+        }catch(IOException ignored){}
+        return "IP 暂不可用";
+    }
+    void showError(String message){ui.post(()->{if(visible)toast(message);});}
+    void startMobile(){
+        final int session=++foreground;
+        service.execute(()->{
+            try{
+                final String alias="LiteDropMobile";
+                java.security.KeyStore store=java.security.KeyStore.getInstance("AndroidKeyStore");
+                store.load(null);
+                if(!store.containsAlias(alias)){
+                    java.security.KeyPairGenerator generator=java.security.KeyPairGenerator.getInstance("EC","AndroidKeyStore");
+                    generator.initialize(new android.security.keystore.KeyGenParameterSpec.Builder(alias,
+                            android.security.keystore.KeyProperties.PURPOSE_SIGN|android.security.keystore.KeyProperties.PURPOSE_VERIFY)
+                            .setAlgorithmParameterSpec(new java.security.spec.ECGenParameterSpec("secp256r1"))
+                            .setDigests("NONE","SHA-256","SHA-384","SHA-512")
+                            .setCertificateNotAfter(new Date(System.currentTimeMillis()+20L*365*86400000)).build());
+                    generator.generateKeyPair();
+                }
+                if(session!=foreground)return;
+                Mobile next=new Mobile(null,store,null,alias,Build.MODEL,new Mobile.Host(){
+                    public boolean approve(String name,String code)throws Exception{
+                        CompletableFuture<Boolean> answer=new CompletableFuture<>();
+                        ui.post(()->{
+                            if(session!=foreground||(shade!=null&&deviceSheet!=sheet)||sending||receiving||incoming){answer.complete(false);return;}
+                            header("允许 "+name+" 配对？","请核对对方设备上的六位配对码");
+                            approval=answer;
+                            TextView value=text(sheet,code,30,INK,true,14);
+                            value.setGravity(Gravity.CENTER);
+                            finishSheet("允许配对",()->{answer.complete(true);dismissSheet();});
+                        });
+                        try{return answer.get(60,TimeUnit.SECONDS);}
+                        finally{ui.post(()->{if(approval==answer)dismissSheet();});}
+                    }
+                    public void remember(String name,String ip,String pin,String token)throws Exception{
+                        FutureTask<Void> task=new FutureTask<>(()->{
+                            if(session!=foreground)throw new IOException();
+                            Main.this.remember(pin,token,ip,name,true);
+                            if(!sending&&!receiving&&!incoming&&pending.isEmpty())selectDevice(pin);
+                            else toast("已配对 "+name+"，点击设备名称可切换");
+                            return null;
+                        });
+                        ui.post(task);task.get(6,TimeUnit.SECONDS);
+                    }
+                    public String peer(String key){
+                        if(session!=foreground||key.length()!=64)return null;
+                        for(String id:devices.getAll().keySet()){
+                            JSONObject p=profile(id);
+                            if(p.optBoolean("direct")&&key.equals(p.optString("key")))return p.optString("name");
+                        }
+                        return null;
+                    }
+                    public void receive(Link l,String sender,String name,long size)throws Exception{
+                        if(session!=foreground)throw new IOException();
+                        incoming=true;
+                        int g=generation.get();
+                        show(g,()->{awake();note("接收自 "+sender+"  ·  "+name,0);});
+                        try{
+                            String[] saved=save(l,name,size,g);
+                            ui.post(()->{
+                                if(isDestroyed())return;
+                                record(false,name,size,Uri.parse(saved[1]),saved[0],sender);
+                                note("已接收  "+name,100);
+                            });
+                        }finally{incoming=false;ui.post(Main.this::awake);}
+                    }
+                    public void failed(Exception e){
+                        if(session==foreground)showError("设备直连中断，请重新打开轻传");
+                    }
+                });
+                devicePin=next.pin;
+                mobile=next;
+                if(session!=foreground)next.close();else next.start();
+            }catch(Exception e){
+                if(session==foreground)showError("本机直连接收未启动，可继续连接电脑");
+            }
+        });
+    }
     String get(String k){return prefs.getString(k,"");}
     boolean paired(){return !get("key").isEmpty();}
     void actions(){
         shared.setVisibility(pending.isEmpty()?View.GONE:View.VISIBLE);
-        cancel.setVisibility(pending.isEmpty()||sending?View.GONE:View.VISIBLE);shared.setText("发送 "+pending.size()+" 个文件到电脑");shared.setEnabled(connected&&!sending);
+        cancel.setVisibility(pending.isEmpty()||sending?View.GONE:View.VISIBLE);shared.setText((textBytes!=null?"发送文字":"发送 "+pending.size()+" 个文件")+(paired()?"到 "+get("name"):" · 请先选择设备"));shared.setEnabled(connected&&!sending);
         shared.setAlpha(shared.isEnabled()?1f:.55f);
-        controls.setVisibility(connected&&!sending&&pending.isEmpty()?View.VISIBLE:View.GONE);
+        controls.setVisibility((connected||paired())&&!sending&&pending.isEmpty()?View.VISIBLE:View.GONE);
         
         refresh.setVisibility(connected?View.GONE:View.VISIBLE);
-        manual.setText(paired()?"•••":"输入 IP");
+        manual.setText(paired()?"•••":"添加设备");
     }
     public void onCreate(Bundle b){
-        super.onCreate(b);prefs=getSharedPreferences("peer",0);layout();handle(getIntent());
+        super.onCreate(b);prefs=getSharedPreferences("peer",0);
+        devices=getSharedPreferences("devices",0);
+        if(paired()&&!devices.contains(get("pin")))remember(get("pin"),get("key"),get("host"),get("name"),false);
+        layout();handle(getIntent());
         if(Build.VERSION.SDK_INT<29&&checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE},7);
     }
@@ -634,63 +831,88 @@ public class Main extends Activity {
                 ArrayList<Uri> list=i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
                 if(list!=null)for(Object u:list)addUri(u);
             }
-            if(pending.isEmpty())note("请分享图片或文件",0);
+            CharSequence text=i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if(pending.isEmpty()&&text!=null&&text.length()>0)queueText(text);
+            if(pending.isEmpty())note("请分享文字、图片或文件",0);
         }
         actions();
     }
     void addUri(Object v){if(v instanceof Uri&&"content".equals(((Uri)v).getScheme())){pending.add((Uri)v);pendingIds.add(Link.transferId());}}
-    protected void onStart(){super.onStart();visible=true;restart();}
-    protected void onStop(){visible=false;if(sending||receiving)note("传输已中断，请重新发送",0);stopLinks();super.onStop();}
-    protected void onDestroy(){request++;previews.shutdownNow();ui.removeCallbacks(redraw);persist();images.shutdownNow();listener.shutdownNow();uploader.shutdownNow();super.onDestroy();}
+    protected void onStart(){super.onStart();visible=true;startMobile();restart();}
+    protected void onStop(){visible=false;foreground++;
+        if(approval!=null||deviceSheet!=null)dismissSheet();
+        Mobile server=mobile;
+        if(server!=null)service.execute(server::close);
+        if(sending||receiving||incoming)note("传输已中断，请重新发送",0);stopLinks();super.onStop();}
+    protected void onDestroy(){service.shutdown();request++;previews.shutdownNow();ui.removeCallbacks(redraw);persist();images.shutdownNow();listener.shutdownNow();uploader.shutdownNow();super.onDestroy();}
     void stopLinks(){
         generation.incrementAndGet();synchronized(reconnect){reconnect.notifyAll();}connected=false;receiving=false;sending=false;
         Link a=down,b=up;if(a!=null)a.close();if(b!=null)b.close();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     void awake(){
-        if(sending||receiving)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(sending||receiving||incoming)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     boolean live(int g){return visible&&generation.get()==g;}
     void show(int g,Runnable f){ui.post(()->{if(live(g))f.run();});}
-    void note(String s,int pct){progress.setText(s);bar.setProgress(pct);bar.setVisibility(pct>0&&pct<100?View.VISIBLE:View.GONE);}
+    void note(String s,int pct){
+        if(pct==100){progress.setAlpha(.35f);progress.animate().alpha(1f).setDuration(200).start();}
+        progress.setText(s);bar.setProgress(pct);bar.setVisibility(pct>0&&pct<100?View.VISIBLE:View.GONE);}
     void status(String a,String b){state.setText(a);detail.setText(b);detail.setVisibility(connected?View.GONE:View.VISIBLE);lamp.setBackground(bg(connected?0xff22b982:0xffa2a9b0,10));nearby.removeAllViews();actions();}
+    void updateHost(String host){
+        prefs.edit().putString("host",host).apply();
+        remember(get("pin"),get("key"),host,get("name"),profile(get("pin")).optBoolean("direct"));
+    }
     void restart(){
         stopLinks();int g=generation.get();
         if(Build.VERSION.SDK_INT<29&&checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){
             status("需要存储权限","请在系统设置中允许轻传保存文件");return;
         }
-        status(paired()?"正在连接 "+get("name"):"正在查找电脑","请打开电脑端轻传，确保设备在同一网络");
+        status(paired()?"正在连接 "+get("name"):"正在查找设备","请打开对方的轻传，确保设备在同一网络");
         listener.execute(()->{
+            if(!live(g))return;
             if(paired())connect(g);
             else{
                 Map<String,String> peers=new LinkedHashMap<>();
                 try{peers.putAll(Link.discover());}catch(Exception e){show(g,()->note("搜索失败，可手动输入 IP",0));}
                 show(g,()->{
-                    status(peers.isEmpty()?"暂未找到电脑":"选择一台电脑",peers.isEmpty()?"检查电脑防火墙，或手动输入电脑 IP":"首次连接请核对两端的配对码");
-                    for(Map.Entry<String,String> p:peers.entrySet())btn(nearby,p.getValue()+"  ·  "+p.getKey(),true,v->pair(p.getKey(),p.getValue()));
+                    status(peers.isEmpty()?"暂未找到设备":"选择一台设备",peers.isEmpty()?"点添加设备查看本机 IP 或手动连接":"首次连接请核对两端的配对码");
+                    for(Map.Entry<String,String> p:peers.entrySet())btn(nearby,p.getValue()+"  ·  "+p.getKey(),true,v->pair(p.getKey(),p.getValue().isEmpty()?p.getKey():p.getValue()));
                 });
             }
         });
     }
     void pair(String host,String name){
+        if(sending||incoming||receiving)return;
+        if(!pending.isEmpty())note("配对完成后，请确认发送目标",0);
+        autoSend=false;
         stopLinks();int g=generation.get();status("正在连接",name+"  ·  "+host);
         listener.execute(()->{
             try(Link l=new Link()){
                 down=l;if(!live(g))return;l.open(host,"");
-                String code=l.request(Build.MODEL);
-                show(g,()->status("配对码   "+code,"请在电脑上核对并允许配对"));
+                if(l.pin.equals(devicePin))throw new IOException("请选择其他设备");
+                if(devices.contains(l.pin)){
+                    show(g,()->{
+                        JSONObject known=profile(l.pin);
+                        remember(l.pin,known.optString("key"),host,known.optString("name"),known.optBoolean("direct"));
+                        selectDevice(l.pin);
+                    });
+                    return;
+                }
+                String code=l.request(Build.MODEL,devicePin);
+                show(g,()->status("配对码   "+code,"请在对方设备上核对并允许配对"));
                 String key=l.finishPair();
                 show(g,()->{
-                    prefs.edit().putString("host",host).putString("pin",l.pin).putString("key",key).putString("name",name).apply();
-                    restart();
+                    remember(l.pin,key,host,name,l.mobile);
+                    selectDevice(l.pin);
                 });
             }catch(Exception e){show(g,()->status("未能配对",reason(e)));}
         });
     }
     String reason(Exception e){
         String s=e.getMessage();
-        return s!=null&&s.matches(".*[一-龥].*")?s:"请检查网络、电脑端和防火墙后重试";
+        return s!=null&&s.matches(".*[一-龥].*")?s:"请保持两端轻传打开并连接同一网络";
     }
     void connect(int g){
         String key=get("key"),pin=get("pin");
@@ -711,8 +933,9 @@ public class Main extends Activity {
                 modern=l.modern;
                 failures=0;
                 show(g,()->{
-                    prefs.edit().putString("host",current).apply();connected=true;
-                    status(get("name"),"已连接  ·  可接收文件\n"+current);
+                    if(!current.equals(get("host")))updateHost(current);
+                    connected=true;
+                    status(get("name")+"  ▾","已连接  ·  可接收文件\n"+current);
                     if(autoSend){autoSend=false;sendPending();}
                 });
                 while(live(g)){
@@ -732,7 +955,7 @@ public class Main extends Activity {
                 failures++;
                 show(g,()->{
                     if(receiving)note("接收未完成，请检查剩余空间并重发",0);
-                    receiving=false;awake();connected=false;status("等待电脑连接",reason(e)+"  ·  自动重试中");
+                    receiving=false;awake();connected=false;status("等待 "+get("name")+"  ▾",reason(e)+"  ·  自动重试中");
                 });
                 try{synchronized(reconnect){if(live(g))reconnect.wait(failures==1?240:failures==2?650:Math.min(4500,failures*550));}}
                 catch(InterruptedException end){return;}
@@ -741,7 +964,7 @@ public class Main extends Activity {
     }
     boolean autoSend;
     void choose(String mime){
-        if(receiving){note("请等当前接收完成后再选择",0);return;}if(Build.VERSION.SDK_INT>=33&&"image/*".equals(mime)){
+        if(receiving||incoming){note("请等当前接收完成后再选择",0);return;}if(Build.VERSION.SDK_INT>=33&&"image/*".equals(mime)){
             Intent picker=new Intent(MediaStore.ACTION_PICK_IMAGES).setType(mime);
             picker.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX,MediaStore.getPickImagesMaxLimit());
             try{startActivityForResult(picker,5);return;}catch(ActivityNotFoundException unavailable){/* Fall back to DocumentsUI. */}
@@ -754,14 +977,20 @@ public class Main extends Activity {
         autoSend=false;resetPending();
         if(i.getClipData()!=null)for(int n=0;n<i.getClipData().getItemCount();n++)addUri(i.getClipData().getItemAt(n).getUri());
         else addUri(i.getData());
-        if(connected)sendPending();else autoSend=!pending.isEmpty();actions();
+        if(connected)sendPending();
+        else{
+            autoSend=!pending.isEmpty();
+            if(autoSend)note("已排队，连接 "+get("name")+" 后发送",0);
+        }
+        actions();
     }
     void sendPending(){
         if(!connected||sending||pending.isEmpty())return;
-        int g=generation.get();sending=true;awake();actions();
+        int g=generation.get();sending=true;autoSend=false;awake();actions();
         ArrayList<Uri> batch=new ArrayList<>(pending);
         ArrayList<String> ids=new ArrayList<>(pendingIds);
         boolean reuse=modern;
+        final byte[] textData=textBytes;
         String pin=get("pin"),key=get("key");
         uploader.execute(()->{
             Link link=null;
@@ -770,7 +999,9 @@ public class Main extends Activity {
                 for(Uri uri:batch){
                     if(!live(g))return;
                     String name="文件_"+System.currentTimeMillis();long size=-1;
-                    try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
+                    if(textData!=null){
+                        name="轻传文字_"+System.currentTimeMillis()+".txt";size=textData.length;
+                    }else try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
                         if(c!=null&&c.moveToFirst()){
                             if(!c.isNull(0))name=c.getString(0);
                             if(!c.isNull(1))size=c.getLong(1);
@@ -782,7 +1013,7 @@ public class Main extends Activity {
                     final String id=ids.get(index-1);
                     for(int attempt=0;;attempt++){
                         if(!live(g))return;
-                        try(InputStream in=getContentResolver().openInputStream(uri)){
+                        try(InputStream in=textData==null?getContentResolver().openInputStream(uri):new ByteArrayInputStream(textData)){
                             if(in==null)throw new FileNotFoundException();
                             if(link==null){
                                 link=new Link();up=link;if(!live(g))return;
@@ -801,9 +1032,9 @@ public class Main extends Activity {
                             synchronized(reconnect){if(live(g))reconnect.wait(400L*retry);}
                         }
                     }
-                    final String sentName=name;final long sentSize=size;show(g,()->{int at=pendingIds.indexOf(id);if(at<0)return;pending.remove(at);pendingIds.remove(at);actions();record(true,sentName,sentSize,uri,"已保存到电脑接收文件夹");});
+                    final String sentName=name;final long sentSize=size;show(g,()->{int at=pendingIds.indexOf(id);if(at<0)return;pending.remove(at);pendingIds.remove(at);if(pending.isEmpty())textBytes=null;actions();record(true,sentName,sentSize,uri,"已保存到对方设备");});
                 }
-                show(g,()->note("已发送 "+batch.size()+" 个文件到电脑",100));
+                show(g,()->note("已发送 "+batch.size()+" 个文件到 "+get("name"),100));
             }catch(Exception e){show(g,()->note("发送失败  ·  "+reason(e),0));}
             finally{if(link!=null)link.close();show(g,()->{sending=false;awake();actions();});}
         });
