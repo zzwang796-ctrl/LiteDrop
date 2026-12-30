@@ -1,3 +1,4 @@
+// 跨端测试客户端 · 模拟手机和平板，验证队列隔离和单独解除配对
 package app.litedrop;
 import java.io.*;
 import java.util.*;
