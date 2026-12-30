@@ -1,3 +1,4 @@
+# 双端构建 · 将安卓直传服务 Mobile.java 加入编译
 $ErrorActionPreference='Stop'
 $signRoot=if($env:LITEDROP_SIGN_DIR){$env:LITEDROP_SIGN_DIR}else{Join-Path (Split-Path -Parent $PSScriptRoot) '安卓签名'}
 $p12=Join-Path $signRoot 'local.p12'
