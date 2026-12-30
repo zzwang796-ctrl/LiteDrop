@@ -3,6 +3,8 @@
 !/.gitignore
 !/README.md
 !/README.txt
+!/AGENTS.md
+!/CHANGELOG.md
 !/build.ps1
 !/本机编译.ps1
 !/win.ps1
