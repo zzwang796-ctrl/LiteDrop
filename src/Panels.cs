@@ -1,4 +1,5 @@
-﻿using System;
+﻿// Windows 菜单与设置 · 添加电脑、选择接收文件夹和设置开机静默启动
+using System;
 using Forms=System.Windows.Forms;
 using System.Windows;
 using System.Windows.Controls;
