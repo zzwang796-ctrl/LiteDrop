@@ -1,8 +1,17 @@
 $ErrorActionPreference="Stop"
 Set-Location $PSScriptRoot
 $test=@"
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr handle,int msg,IntPtr wParam,IntPtr lParam);
     string lastShell;
     [STAThread] static void Main(){try{Go();}catch(Exception err){for(var x=err;x!=null;x=x.InnerException)Console.WriteLine(x.GetType()+" "+x.Message);Environment.Exit(1);}} static void Go(){
+        // The pipe worker may initialize the shared resources before the UI uses them.
+        var worker=new Thread(delegate(){GC.KeepAlive(PipeName);});
+        worker.Start();
+        worker.Join();
+        foreach(var brush in new[]{Ink,Secondary,LineColor,Paper}){
+            if(!brush.CheckAccess()||!brush.IsFrozen)throw new Exception("Shared menu brush is thread-affine");
+        }
         var app=new Application();
         var w=new LiteDrop();
         w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=-3500;w.Top=-3000;
@@ -13,7 +22,11 @@ $test=@"
         Forward(sample);
         for(int tick=0;tick<80&&w.lastShell==null;tick++){w.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background,new Action(delegate{}));Thread.Sleep(10);}
         if(w.lastShell!=sample)throw new Exception("IPC path");
-        Console.WriteLine("PASS shell IPC with Unicode and spaces");}
+        w.Hide();
+        Forward(null);
+        w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(delegate{}));
+        if(!w.IsVisible)throw new Exception("Second launch did not restore the window");
+        Console.WriteLine("PASS shell IPC, Unicode paths and second-launch restore");}
         w.RenderState("Xiaomi Pad 8",true,0);
         w.UpdateLayout();
         Action<string> render=delegate(string name){
@@ -109,7 +122,23 @@ $test=@"
         w.Btn("Back").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(w.Viewing)throw new Exception("back");
         w.Btn("Hide").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if(w.IsVisible||!w.tray.Visible)throw new Exception("hide");
-        w.ShowMenu(true);w.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background,new Action(delegate{}));
+        if(w.taskbarCreated==0)throw new Exception("TaskbarCreated registration");
+        w.tray.Visible=false;
+        SendMessage(w.hwnd,w.taskbarCreated,IntPtr.Zero,IntPtr.Zero);
+        for(int tick=0;tick<350&&!w.tray.Visible;tick++){
+            w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(delegate{}));
+            Thread.Sleep(10);
+        }
+        if(!w.tray.Visible||w.trayRecovery.IsEnabled||w.IsVisible)throw new Exception("tray recovery");
+        for(int i=0;i<20;i++){
+            w.TrayClick(w.tray,new Forms.MouseEventArgs(Forms.MouseButtons.Left,1,0,0,0));
+            w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(delegate{}));
+            if(!w.IsVisible||w.WindowState!=WindowState.Normal)throw new Exception("tray left click");
+            w.Btn("Hide").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        Console.WriteLine("PASS TaskbarCreated recovery and 20 hide/restore cycles");
+        w.TrayClick(w.tray,new Forms.MouseEventArgs(Forms.MouseButtons.Right,1,0,0,0));
+        w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(delegate{}));
         if(w.activeMenu==null||!w.activeMenu.IsOpen)throw new Exception("tray popup opening");
         var realTray=w.activeMenu;
         ((MenuItem)realTray.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

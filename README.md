@@ -2,14 +2,14 @@
 
 在电脑上截好一张图，按下 `Ctrl + Alt + S`，平板那边就算还没打开轻传也不用管。等一会儿拿起平板点开它，图就直接收进来了。
 
-我写这个工具，最初只是为了解决自己用小米平板 8 跟电脑来回传图的麻烦，想让步骤少一点。现在是 v0.4.1，只支持 Windows 和安卓，不依赖账号或云盘，直接在局域网里互传。
+我写这个工具，最初只是为了解决自己用小米平板 8 跟电脑来回传图的麻烦，想让步骤少一点。目前只支持 Windows 和安卓，不依赖账号或云盘，直接在局域网里互传。
 
 ## 下载和安装
 
 目前支持 Windows 10/11（需要 .NET Framework 4.8）和 Android 8 及以上系统。
 
-- [下载 Windows 版 LiteDrop.exe](https://github.com/zzwang796-ctrl/LiteDrop/releases/download/v0.4.1/LiteDrop.exe)（单个 exe，66 KiB，未做发行商签名）
-- [下载 Android 版 LiteDrop.apk](https://github.com/zzwang796-ctrl/LiteDrop/releases/download/v0.4.1/LiteDrop.apk)（约 53 KiB，本地签名）
+- [下载 Windows v0.4.2 · LiteDrop.exe](https://github.com/zzwang796-ctrl/LiteDrop/releases/download/v0.4.2/LiteDrop.exe)（单个 exe，67 KiB，未做发行商签名）
+- [下载 Android v0.4.1 · LiteDrop.apk](https://github.com/zzwang796-ctrl/LiteDrop/releases/download/v0.4.2/LiteDrop.apk)（约 53 KiB，本地签名）
 
 ## 第一次配对
 
@@ -23,7 +23,7 @@
 
 ### 从电脑发
 
-截好图按 `Ctrl + Alt + S` 发送剪贴板里的图片或文件，也可以把文件拖进窗口，或在电脑端开启文件右键发送。安卓没开时文件会先在电脑上排队，等安卓打开就会自动收，退出电脑程序队列会消失。不用时关闭窗口可以留在托盘。
+截好图按 `Ctrl + Alt + S` 发送剪贴板里的图片或文件，也可以把文件拖进窗口，或在电脑端开启文件右键发送。安卓没开时文件会先在电脑上排队，等安卓打开就会自动收，退出电脑程序队列会消失。点右上角 × 收起到托盘，想再打开时，点一下托盘里的纸飞机，或者再双击一次 LiteDrop.exe。
 
 ### 从安卓发
 

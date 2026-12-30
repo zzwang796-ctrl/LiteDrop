@@ -7,10 +7,16 @@ using System.Windows.Input;
 using System.Windows.Threading;
 
 partial class LiteDrop {
-    static readonly Brush Ink=new SolidColorBrush(Color.FromRgb(25,27,31));
-    static readonly Brush Secondary=new SolidColorBrush(Color.FromRgb(100,106,115));
-    static readonly Brush LineColor=new SolidColorBrush(Color.FromRgb(223,226,230));
-    static readonly Brush Paper=new SolidColorBrush(Color.FromRgb(245,246,248));
+    // The shell listener can initialize this type on a worker thread.
+    static Brush FrozenBrush(byte red,byte green,byte blue){
+        var brush=new SolidColorBrush(Color.FromRgb(red,green,blue));
+        brush.Freeze();
+        return brush;
+    }
+    static readonly Brush Ink=FrozenBrush(25,27,31);
+    static readonly Brush Secondary=FrozenBrush(100,106,115);
+    static readonly Brush LineColor=FrozenBrush(223,226,230);
+    static readonly Brush Paper=FrozenBrush(245,246,248);
     const string NetworkIcon="M3 2 H17 Q19 2 19 4 V13 Q19 15 17 15 H3 Q1 15 1 13 V4 Q1 2 3 2 M10 15 V18 M6 18 H14 M5 11 H8";
     const string PointerIcon="M3 2 L18 9 12 11 16 17 13 19 9 13 5 17 Z";
     const string UnlinkIcon="M8 5 L10 3 Q14 -1 18 3 Q21 6 17 10 L15 12 M5 8 L3 10 Q-1 14 3 18 Q6 21 10 17 L12 15 M2 2 L18 18";

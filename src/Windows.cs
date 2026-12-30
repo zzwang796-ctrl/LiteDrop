@@ -18,7 +18,13 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using Forms=System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyFileVersion("0.4.2.0")]
+
 partial class LiteDrop:Window {
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern int RegisterWindowMessage(string name);
+    readonly int taskbarCreated=RegisterWindowMessage("TaskbarCreated");
+    readonly DispatcherTimer trayRecovery=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
     string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"轻传");
@@ -35,8 +41,28 @@ partial class LiteDrop:Window {
     void Bind(string name,Action action){Btn(name).Click+=delegate{Safe(action);};}
     void Safe(Action a){try{a();}catch(Exception ex){ShowStatus(ex.Message,0);if(!IsVisible)Notify(ex.Message);}}
     void Post(Action f){if(!Dispatcher.HasShutdownStarted)Dispatcher.BeginInvoke(f);}
-    void BringUp(){Show();WindowState=WindowState.Normal;Activate();UpdateIp();}
-    void UpdateIp(){Btn("Badge").ToolTip=MainIp()+"  ·  查看 IP 地址";}
+    void BringUp(){
+        if(quitting)return;
+        if(dialog!=null){dialog.Activate();return;}
+        if(activeMenu!=null)activeMenu.IsOpen=false;
+        if(!IsVisible)Show();
+        if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+        Activate();
+    }
+    bool updatingIp;
+    void UpdateIp(){
+        if(updatingIp)return;
+        updatingIp=true;
+        ThreadPool.QueueUserWorkItem(delegate{
+            string tip="查看 IP 地址";
+            try{tip=MainIp()+"  ·  "+tip;}
+            catch(System.ComponentModel.Win32Exception){/* Network adapters may be changing. */}
+            Post(delegate{
+                updatingIp=false;
+                Btn("Badge").ToolTip=tip;
+            });
+        });
+    }
     const string Verb=@"Software\Classes\*\shell\LiteDrop.Send";
     static string Command(){return "\""+Forms.Application.ExecutablePath+"\" --send \"%1\"";}
     static bool HasMenu(){
@@ -63,7 +89,8 @@ partial class LiteDrop:Window {
     static void Forward(string path){
         using(var p=new NamedPipeClientStream(".",PipeName,PipeDirection.InOut,PipeOptions.None,TokenImpersonationLevel.Identification)){
             p.Connect(4000);
-            var data=System.Text.Encoding.UTF8.GetBytes(path);
+            // A second launch sends an empty message to restore the resident window.
+            var data=System.Text.Encoding.UTF8.GetBytes(path??"");
             if(data.Length>32768)throw new IOException();
             var writer=new BinaryWriter(p);
             writer.Write(data.Length);writer.Write(data);writer.Flush();
@@ -84,7 +111,11 @@ partial class LiteDrop:Window {
                         pipe.WaitForConnection();
                         try{
                             var r=new BinaryReader(pipe);int size=r.ReadInt32();
-                            if(size>0&&size<=32768){
+                            if(size==0){
+                                Post(()=>Safe(BringUp));
+                                pipe.WriteByte(1);
+                                pipe.Flush();
+                            }else if(size>0&&size<=32768){
                                 var data=r.ReadBytes(size);
                                 if(data.Length==size){
                                     string path=System.Text.Encoding.UTF8.GetString(data);
@@ -129,7 +160,7 @@ partial class LiteDrop:Window {
         PreviewDrop+=delegate(object o,DragEventArgs e){Hover(false);Safe(()=>Add((string[])e.Data.GetData(DataFormats.FileDrop)));e.Handled=true;};
         PreviewKeyDown+=delegate(object o,KeyEventArgs e){if(Keyboard.Modifiers==ModifierKeys.Control&&e.Key==Key.V){Safe(ClipboardSend);e.Handled=true;}};
         Closing+=delegate(object o,System.ComponentModel.CancelEventArgs e){if(!quitting){e.Cancel=true;Hide();}};
-        Closed+=delegate{if(server!=null)server.Clear();if(registered)UnregisterHotKey(hwnd,1);if(tray!=null)tray.Dispose();};
+        Closed+=delegate{trayRecovery.Stop();if(server!=null)server.Clear();if(registered)UnregisterHotKey(hwnd,1);if(tray!=null)tray.Dispose();};
         Activated+=delegate{UpdateIp();};
     }
     void Start(){
@@ -147,14 +178,29 @@ partial class LiteDrop:Window {
         server.Start(false);
         ShellListener();
         tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath),Text="轻传",Visible=true};
-        tray.MouseClick+=delegate(object o,Forms.MouseEventArgs e){if(e.Button==Forms.MouseButtons.Left)BringUp();else if(e.Button==Forms.MouseButtons.Right)Safe(()=>ShowMenu(true));};
-        tray.BalloonTipClicked+=delegate{Safe(()=>OpenReceived(balloonFile));};
+        tray.MouseClick+=TrayClick;
+        tray.BalloonTipClicked+=delegate{Post(()=>Safe(()=>OpenReceived(balloonFile)));};
+        trayRecovery.Tick+=delegate{
+            trayRecovery.Stop();
+            if(quitting)return;
+            // NotifyIcon already retries immediately. Retry once more after Explorer settles.
+            tray.Visible=false;
+            tray.Visible=true;
+        };
         batchTimer.Tick+=delegate{FlushReceived();};
         registered=RegisterHotKey(hwnd,1,0x4003,0x53);
         if(!registered)Btn("Clip").ToolTip="窗口内 Ctrl + V";
         UpdateState();ShowStatus("",0);
     }
+    void TrayClick(object sender,Forms.MouseEventArgs e){
+        if(e.Button==Forms.MouseButtons.Left)Post(()=>Safe(BringUp));
+        else if(e.Button==Forms.MouseButtons.Right)Post(()=>Safe(()=>ShowMenu(true)));
+    }
     IntPtr Hook(IntPtr w,int msg,IntPtr p,IntPtr l,ref bool handled){
+        if(taskbarCreated!=0&&msg==taskbarCreated&&!quitting){
+            trayRecovery.Stop();
+            trayRecovery.Start();
+        }
         if(msg==0x312&&p.ToInt32()==1){Safe(ClipboardSend);handled=true;}return IntPtr.Zero;
     }
     void RenderState(string device,bool on,int count){
@@ -339,11 +385,10 @@ partial class LiteDrop:Window {
     [STAThread]static void Main(string[] args){
         string path=args.Length==2&&args[0]=="--send"?args[1]:null;
         bool first;using(var m=new Mutex(true,@"Local\LiteDropV1",out first)){
-            if(!first&&path!=null){
+            if(!first){
                 try{Forward(path);}catch(Exception){Notice("无法连接轻传","请从托盘退出旧版，再启动新版。");}
                 return;
             }
-            if(!first){Notice("轻传已在运行","点击托盘中的纸飞机恢复窗口。若要更新，请先从托盘退出旧版。");return;}
             try{
                 var app=new Application();var win=new LiteDrop();win.Start();if(path!=null)win.Loaded+=delegate{win.ShellSend(path);};app.Run(win);
             }catch(Exception e){Notice("无法启动轻传",e.GetBaseException().Message);}

@@ -1,4 +1,4 @@
-LiteDrop Windows v0.4.1 / Android v0.4.1 (WPF + Android)
+LiteDrop Windows v0.4.2 / Android v0.4.1 (WPF + Android)
 Windows 10/11, .NET Framework 4.8, PowerShell 7, JDK 17.
 Place the following Android SDK directories alongside build.ps1:
   android-15/   extracted Google build-tools_r35_windows.zip (Build Tools 35)
