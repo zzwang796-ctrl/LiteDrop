@@ -1,4 +1,5 @@
-﻿using System;
+﻿// Windows 传输服务 · 按设备分开发送队列，支持两台电脑直传
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
