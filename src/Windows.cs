@@ -1,4 +1,5 @@
-﻿using System;
+﻿// Windows 主窗口 · 接收文字后可查看复制，看图时可用 Ctrl+C 复制
+using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Interop;
