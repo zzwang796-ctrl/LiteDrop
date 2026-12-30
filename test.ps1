@@ -1,3 +1,4 @@
+# 协议测试入口 · 加入电脑互传和安卓直传测试，失败时停止
 Set-Location $PSScriptRoot
 & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /out:Check.exe Test.cs src\Server.cs
 if($LASTEXITCODE){throw "C# test compile failed"}
