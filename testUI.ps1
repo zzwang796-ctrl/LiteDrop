@@ -1,3 +1,4 @@
+# Windows 界面测试 · 生成设备菜单截图，核对主窗口和托盘菜单项数量
 $ErrorActionPreference="Stop"
 Set-Location $PSScriptRoot
 $test=@"
