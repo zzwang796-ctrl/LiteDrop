@@ -67,6 +67,7 @@ partial class LiteDrop {
             add("更改接收位置",FolderIcon,PickFolder);
             add("开机启动",OffIcon,ToggleStartup);
             ((MenuItem)menu.Items[menu.Items.Count-1]).Tag=Switch(StartupEnabled());
+            add("检查更新","M10 2V13 M5 8L10 13L15 8 M3 14V18H17V14",CheckUpdate);
             if(paired)add("解除设备配对",UnlinkIcon,Forget);
         }
         rule();
@@ -175,6 +176,69 @@ partial class LiteDrop {
                 server.PairComputer(host,chosen==host?name:host,code=>Post(()=>ShowStatus("配对码  "+code+"  ·  请在对方电脑确认",0)));
                 Post(()=>ShowStatus("电脑已配对，点击设备名选择发送目标",100));
             }catch(Exception){Post(()=>ShowStatus("配对失败，请核对地址和两端版本",0));}
+        });
+    }
+    bool checkingUpdate;
+    static Version LatestVersion(){
+        try{return ApiVersion();}
+        catch(System.Net.WebException error){
+            using(var response=error.Response as System.Net.HttpWebResponse){
+                if(response==null||((int)response.StatusCode!=403&&(int)response.StatusCode!=429))throw;
+            }
+            var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(ReleasePage);
+            request.AllowAutoRedirect=false;
+            request.Timeout=10000;
+            request.UserAgent="LiteDrop";
+            using(var redirect=request.GetResponse()){
+                var location=new Uri(request.RequestUri,redirect.Headers["Location"]);
+                return ParseRelease(location.Segments[location.Segments.Length-1]);
+            }
+        }
+    }
+    const string ReleasePage="https://github.com/zzwang796-ctrl/LiteDrop/releases/latest";
+    static Version ParseRelease(string tag){
+        if(tag.StartsWith("v"))tag=tag.Substring(1);
+        var version=Version.Parse(tag);
+        if(version.Build<0||version.Revision>=0)throw new FormatException();
+        return version;
+    }
+    static Version ApiVersion(){
+        var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(
+            "https://api.github.com/repos/zzwang796-ctrl/LiteDrop/releases/latest");
+        request.UserAgent="LiteDrop";
+        request.Timeout=request.ReadWriteTimeout=10000;
+        request.AllowAutoRedirect=false;
+        using(var response=request.GetResponse())
+        using(var reader=new System.IO.StreamReader(response.GetResponseStream())){
+            var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+            var release=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(reader.ReadToEnd());
+            return ParseRelease((string)release["tag_name"]);
+        }
+    }
+    void CheckUpdate(){
+        if(checkingUpdate)return;
+        checkingUpdate=true;
+        if(El<Border>("Track").Visibility!=Visibility.Visible)ShowStatus("正在检查更新…",0);
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate{
+            Version latest=null;
+            try{latest=LatestVersion();}catch(Exception){}
+            Post(()=>Safe(()=>{
+                checkingUpdate=false;
+                if(El<Border>("Track").Visibility==Visibility.Visible)return;
+                if(latest==null){
+                    ShowStatus("检查失败，请稍后重试",0);
+                    return;
+                }
+                var file=System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(LiteDrop).Assembly.Location);
+                var current=new Version(file.FileMajorPart,file.FileMinorPart,file.FileBuildPart);
+                if(latest<=current){
+                    ShowStatus("已是最新版本 v"+current,0);
+                    return;
+                }
+                ShowStatus("发现新版 v"+latest,0);
+                if(IsVisible&&Ask("发现新版 v"+latest,"当前版本 v"+current+"，是否前往 GitHub 查看更新？","查看新版"))
+                    System.Diagnostics.Process.Start(ReleasePage);
+            }));
         });
     }
     void More(){ShowMenu(false);}
