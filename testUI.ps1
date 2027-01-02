@@ -68,7 +68,7 @@ $test=@"
         var trayMenu=w.BuildMenu(true,false,false);
         trayMenu.Measure(new Size(600,600));trayMenu.Arrange(new Rect(trayMenu.DesiredSize));
         snap(trayMenu,"trayMenu");
-        if(menu.Items.Count!=8||trayMenu.Items.Count!=7)throw new Exception("menu count");
+        if(menu.Items.Count!=9||trayMenu.Items.Count!=7)throw new Exception("menu count");
         foreach(string kind in new[]{"ip","pair","forget"}){
             Window d=kind=="ip"?MakeDialog(w.view,"本机 IP 地址","DESKTOP   ·   选择与安卓设备同网段的地址。",null,null,new[]{"192.168.1.26","10.0.0.8"}):
                 kind=="pair"?MakeDialog(w.view,"允许设备配对？","请核对 Xiaomi Pad 8 上的六位配对码。仅在两端一致时允许，配对后该设备可直接发送文件。","允许配对","028145",null):

@@ -23,6 +23,15 @@ public class LayoutTest {
         v.draw(new Canvas(b));
         try(FileOutputStream f=new FileOutputStream(path)){b.compress(Bitmap.CompressFormat.PNG,100,f);}
     }
+    @Test public void releaseVersions(){
+        Assert.assertTrue(Main.newer("0.10.0","0.9.9"));
+        Assert.assertFalse(Main.newer("0.5.0","0.5.0"));
+        Assert.assertFalse(Main.newer("0.4.9","0.5.0"));
+    }
+    @Test(expected=IllegalArgumentException.class)
+    public void rejectPreview(){
+        Main.newer("0.6.0-beta","0.5.0");
+    }
     @Test public void legacyPairing(){
         android.app.Application context=RuntimeEnvironment.getApplication();
         context.getSharedPreferences("peer",0).edit().clear().putString("key","oldKey")
