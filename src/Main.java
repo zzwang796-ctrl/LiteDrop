@@ -314,6 +314,73 @@ public class Main extends Activity {
             finishSheet("清空",()->{dismissSheet();entries.clear();thumbs.evictAll();filter=0;persist();renderHistory();});
         });present(clearHistory);
     }
+    boolean checkingUpdate;
+    static boolean newer(String latest,String current){
+        if(!latest.matches("[0-9]+[.][0-9]+[.][0-9]+"))throw new IllegalArgumentException();
+        String[] remote=latest.split("[.]");
+        String[] local=current.split("[.]");
+        for(int i=0;i<3;i++){
+            int comparison=Integer.compare(Integer.parseInt(remote[i]),Integer.parseInt(local[i]));
+            if(comparison!=0)return comparison>0;
+        }
+        return false;
+    }
+    static final String RELEASE_PAGE="https://github.com/zzwang796-ctrl/LiteDrop/releases/latest";
+    static java.net.HttpURLConnection openRelease(String url) throws IOException {
+        java.net.HttpURLConnection connection=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(10000);
+        connection.setInstanceFollowRedirects(false);
+        connection.setRequestProperty("User-Agent","LiteDrop");
+        return connection;
+    }
+    static String latestVersion() throws IOException {
+        java.net.HttpURLConnection connection=openRelease("https://api.github.com/repos/zzwang796-ctrl/LiteDrop/releases/latest");
+        try{
+            int status=connection.getResponseCode();
+            if(status==403||status==429){
+                connection.disconnect();
+                connection=openRelease(RELEASE_PAGE);
+                String location=connection.getHeaderField("Location");
+                if(location==null)throw new IOException("Missing release location");
+                return location.substring(location.lastIndexOf('/')+1).replaceFirst("^v","");
+            }
+            try(android.util.JsonReader reader=new android.util.JsonReader(new InputStreamReader(connection.getInputStream(),"UTF-8"))){
+                reader.beginObject();
+                while(reader.hasNext()){
+                    if("tag_name".equals(reader.nextName()))return reader.nextString().replaceFirst("^v","");
+                    reader.skipValue();
+                }
+                throw new IOException("Missing release tag");
+            }
+        }finally{connection.disconnect();}
+    }
+    void checkUpdate(){
+        if(checkingUpdate)return;
+        checkingUpdate=true;
+        toast("正在检查更新…");
+        new Thread(()->{
+            try{
+                String current=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+                String latest=latestVersion();
+                boolean available=newer(latest,current);
+                ui.post(()->{
+                    if(!visible||isDestroyed()||isFinishing())return;
+                    if(!available){toast("已是最新版本 v"+current);return;}
+                    if(sending||receiving||incoming||sheet!=null||viewer!=null){toast("发现新版 v"+latest);return;}
+                    header("发现新版 v"+latest,"当前版本 v"+current+"，是否前往 GitHub 查看更新？");
+                    finishSheet("查看新版",()->{
+                        dismissSheet();
+                        try{
+                            startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(RELEASE_PAGE)));
+                        }catch(ActivityNotFoundException e){toast("未找到浏览器");}
+                    });
+                });
+            }catch(Exception e){
+                showError("检查失败，请稍后重试");
+            }finally{ui.post(()->checkingUpdate=false);}
+        },"LiteDrop-Update").start();
+    }
     void options(){
         if(!paired()){chooseDevice();return;}
         if(sending||receiving||incoming){toast("请等待当前传输完成");return;}
@@ -334,6 +401,7 @@ public class Main extends Activity {
             });
         });
         option("切换或添加设备",LIST,false,this::chooseDevice);
+        option("检查更新",RELOAD,false,this::checkUpdate);
         present(manual);
     }
     void input(){
@@ -699,6 +767,7 @@ public class Main extends Activity {
         rule();
         TextView searching=text(sheet,"正在查找附近设备…",13,MUTED,false,8);
         final LinearLayout container=sheet;
+        if(!paired())option("检查更新",RELOAD,false,this::checkUpdate);
         option("手动输入 IP",RELOAD,false,()->{adding=true;input();});
         finishSheet(null,null);
         service.execute(()->{
