@@ -1,5 +1,24 @@
 # 轻传更新日志
 
+## 开发中 · 手动检查更新
+
+### 新增功能
+
+Windows 和安卓可手动查询 GitHub 上的最新正式版本，并在发现新版时选择打开发布页。
+
+### 使用优化
+
+后台查询期间可继续操作。重复点击不会并发请求，遇到 403 或 429 时尝试查询官方发布页。
+
+### 文件改动
+
+- `src/Panels.cs`：Windows 设置菜单新增检查入口，比较文件版本并提示更新。
+- `src/Main.java`：安卓设备菜单提供检查入口，按数字比较版本，避免覆盖配对弹窗。
+- `testUI.ps1`：Windows 界面测试同步菜单项数量。
+- `robo/LayoutTest.java`：安卓测试覆盖跨位数升级、同版、旧版和预发布标签。
+- `README.md`：说明入口、联网范围与下载方式。
+- `CHANGELOG.md`：记录本次开发分支的改动。
+
 ## v0.5.0
 
 [下载本版](https://github.com/zzwang796-ctrl/LiteDrop/releases/tag/v0.5.0) · [对比 v0.4.2](https://github.com/zzwang796-ctrl/LiteDrop/compare/v0.4.2...v0.5.0)
